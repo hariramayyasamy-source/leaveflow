@@ -6,13 +6,66 @@ const COMMENT_PRESETS = [
   "Reschedule due to release window"
 ];
 
+const FALLBACK_USERS = {
+  employee: {
+    id: 1,
+    name: "Hari Ram",
+    title: "Fullstack Developer",
+    department: "Product Engineering",
+    role: "employee",
+    avatar: "./images/avatar-hari.jpg",
+    leave_balance: 12,
+    quotas: { "Casual Leave": 5, "Sick Leave": 4, "Earned Leave": 3 }
+  },
+  manager: {
+    id: 2,
+    name: "Priya M.",
+    title: "Engineering Manager",
+    department: "Product Engineering",
+    role: "manager",
+    avatar: "./images/avatar-priya.jpg",
+    leave_balance: 18,
+    quotas: { "Casual Leave": 6, "Sick Leave": 6, "Earned Leave": 6 }
+  }
+};
+
+const FALLBACK_LEAVES = [
+  {
+    id: 1,
+    user_id: 1,
+    employee_name: "Hari Ram",
+    employee_avatar: "./images/avatar-hari.jpg",
+    leave_type: "Casual Leave",
+    start_date: "2026-12-24",
+    end_date: "2026-12-25",
+    days: 2,
+    reason: "Family celebration out of town",
+    status: "Pending",
+    manager_comment: ""
+  },
+  {
+    id: 2,
+    user_id: 1,
+    employee_name: "Hari Ram",
+    employee_avatar: "./images/avatar-hari.jpg",
+    leave_type: "Earned Leave",
+    start_date: "2026-12-08",
+    end_date: "2026-12-09",
+    days: 2,
+    reason: "Personal travel",
+    status: "Approved",
+    manager_comment: "Approved — sprint tasks covered."
+  }
+];
+
 export default function App() {
   const [role, setRole] = useState("employee");
+  const [standalone, setStandalone] = useState(false);
   const [token, setToken] = useState("");
-  const [user, setUser] = useState(null);
-  const [balance, setBalance] = useState(12);
-  const [quotas, setQuotas] = useState({ "Casual Leave": 5, "Sick Leave": 4, "Earned Leave": 3 });
-  const [leaves, setLeaves] = useState([]);
+  const [user, setUser] = useState(FALLBACK_USERS.employee);
+  const [empQuotas, setEmpQuotas] = useState({ ...FALLBACK_USERS.employee.quotas });
+  const [empBalance, setEmpBalance] = useState(12);
+  const [leaves, setLeaves] = useState(FALLBACK_LEAVES);
   const [statusTab, setStatusTab] = useState("All");
   const [leaveType, setLeaveType] = useState("Casual Leave");
   const [startDate, setStartDate] = useState("2026-12-28");
@@ -37,17 +90,22 @@ export default function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ role: selectedRole })
       });
+      const isJson = res.headers.get("content-type")?.includes("application/json");
+      if (!res.ok || !isJson) throw new Error("No live API");
       const data = await res.json();
       setRole(selectedRole);
       setToken(data.token);
       setUser(data.user);
-      await fetchLeaves(data.token);
+      setStandalone(false);
+      await fetchLeaves(data.token, selectedRole);
     } catch {
-      setError("Could not reach LeaveFlow Express API on port 5001.");
+      setStandalone(true);
+      setRole(selectedRole);
+      setUser(FALLBACK_USERS[selectedRole]);
     }
   }
 
-  async function fetchLeaves(authToken = token) {
+  async function fetchLeaves(authToken = token, activeRole = role) {
     if (!authToken) return;
     const res = await fetch("/api/leaves", {
       headers: { Authorization: `Bearer ${authToken}` }
@@ -55,8 +113,10 @@ export default function App() {
     if (res.ok) {
       const data = await res.json();
       setLeaves(data.leaves || []);
-      setBalance(data.leave_balance ?? 0);
-      if (data.quotas) setQuotas(data.quotas);
+      if (activeRole === "employee") {
+        setEmpBalance(data.leave_balance ?? 12);
+        if (data.quotas) setEmpQuotas(data.quotas);
+      }
     }
   }
 
@@ -67,47 +127,110 @@ export default function App() {
   async function handleSubmitLeave(e) {
     e.preventDefault();
     setError("");
-    const res = await fetch("/api/leaves", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`
-      },
-      body: JSON.stringify({
+    if (!standalone) {
+      try {
+        const res = await fetch("/api/leaves", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`
+          },
+          body: JSON.stringify({
+            leave_type: leaveType,
+            start_date: startDate,
+            end_date: endDate,
+            days: computedDays,
+            reason
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setError(data.error || "Unable to submit leave request");
+          return;
+        }
+        setReason("");
+        await fetchLeaves();
+        return;
+      } catch {
+        setStandalone(true);
+      }
+    }
+
+    const left = empQuotas[leaveType] ?? empBalance;
+    if (computedDays > empBalance || computedDays > left) {
+      setError(`Insufficient ${leaveType} balance (${left}d left).`);
+      return;
+    }
+    setLeaves((prev) => [
+      {
+        id: Date.now(),
+        user_id: 1,
+        employee_name: "Hari Ram",
+        employee_avatar: "./images/avatar-hari.jpg",
         leave_type: leaveType,
         start_date: startDate,
         end_date: endDate,
         days: computedDays,
-        reason
-      })
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setError(data.error || "Unable to submit leave request");
-      return;
-    }
+        reason: reason.trim(),
+        status: "Pending",
+        manager_comment: ""
+      },
+      ...prev
+    ]);
     setReason("");
-    await fetchLeaves();
   }
 
   async function handleCancel(id) {
-    await fetch(`/api/leaves/${id}/cancel`, {
-      method: "PATCH",
-      headers: { Authorization: `Bearer ${token}` }
-    });
-    await fetchLeaves();
+    if (!standalone) {
+      try {
+        const res = await fetch(`/api/leaves/${id}/cancel`, {
+          method: "PATCH",
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (res.ok) {
+          await fetchLeaves();
+          return;
+        }
+      } catch {
+        setStandalone(true);
+      }
+    }
+    setLeaves((prev) => prev.map((l) => (l.id === id ? { ...l, status: "Cancelled" } : l)));
   }
 
   async function handleDecision(id, decision) {
-    await fetch(`/api/leaves/${id}/decision`, {
-      method: "PATCH",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`
-      },
-      body: JSON.stringify({ decision, comment: commentById[id] || `${decision} by manager` })
-    });
-    await fetchLeaves();
+    const comment = commentById[id] || `${decision} by manager`;
+    if (!standalone) {
+      try {
+        const res = await fetch(`/api/leaves/${id}/decision`, {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`
+          },
+          body: JSON.stringify({ decision, comment })
+        });
+        if (res.ok) {
+          await fetchLeaves();
+          return;
+        }
+      } catch {
+        setStandalone(true);
+      }
+    }
+    setLeaves((prev) =>
+      prev.map((l) => {
+        if (l.id !== id) return l;
+        if (decision === "Approved" && l.status === "Pending") {
+          setEmpBalance((b) => Math.max(0, b - l.days));
+          setEmpQuotas((q) => ({
+            ...q,
+            [l.leave_type]: Math.max(0, (q[l.leave_type] ?? 0) - l.days)
+          }));
+        }
+        return { ...l, status: decision, manager_comment: comment };
+      })
+    );
   }
 
   const visibleLeaves = useMemo(
@@ -115,6 +238,8 @@ export default function App() {
     [leaves, statusTab]
   );
 
+  const displayBalance = role === "manager" ? 18 : empBalance;
+  const displayQuotas = role === "manager" ? FALLBACK_USERS.manager.quotas : empQuotas;
   const pendingCount = leaves.filter((l) => l.status === "Pending").length;
   const approvedCount = leaves.filter((l) => l.status === "Approved").length;
 
@@ -125,7 +250,7 @@ export default function App() {
           <div className="lf-logo">LF</div>
           <div>
             <strong>LeaveFlow</strong>
-            <span>People &amp; Time-Off Portal</span>
+            <span>People &amp; Time-Off Portal{standalone ? " · Live Demo" : ""}</span>
           </div>
         </div>
 
@@ -148,13 +273,12 @@ export default function App() {
       </header>
 
       <main className="lf-main">
-        {/* Hero Workspace Banner */}
         <section className="lf-hero">
-          <img className="lf-hero-bg" src="/images/hr-banner.jpg" alt="Team workspace illustration" />
+          <img className="lf-hero-bg" src="./images/hr-banner.jpg" alt="Team workspace illustration" />
           <div className="lf-hero-overlay">
             <div className="lf-user-chip">
               <img
-                src={user?.avatar || (role === "manager" ? "/images/avatar-priya.jpg" : "/images/avatar-hari.jpg")}
+                src={user?.avatar || (role === "manager" ? "./images/avatar-priya.jpg" : "./images/avatar-hari.jpg")}
                 alt={user?.name || "User avatar"}
               />
               <div>
@@ -167,7 +291,7 @@ export default function App() {
             <div className="lf-hero-kpis">
               <div className="kpi-pill">
                 <small>Balance</small>
-                <strong>{balance} Days</strong>
+                <strong>{displayBalance} Days</strong>
               </div>
               <div className="kpi-pill">
                 <small>Pending</small>
@@ -184,14 +308,12 @@ export default function App() {
         {error && <div className="lf-alert">{error}</div>}
 
         <div className="lf-layout">
-          {/* Left Column: Quotas + Apply Form / Manager Summary */}
           <aside className="lf-sidebar">
             <div className="lf-card">
               <h3>Leave Balance Breakdown</h3>
               <div className="quota-list">
-                {Object.entries(quotas).map(([type, left]) => {
-                  const max = type === "Casual Leave" ? 6 : 6;
-                  const pct = Math.min(100, Math.round((left / max) * 100));
+                {Object.entries(displayQuotas).map(([type, left]) => {
+                  const pct = Math.min(100, Math.round((left / 6) * 100));
                   return (
                     <div className="quota-item" key={type}>
                       <div className="quota-row">
@@ -252,7 +374,7 @@ export default function App() {
                   Approving a request automatically deducts days from the employee’s category quota in PostgreSQL.
                 </p>
                 <div className="lf-team-strip">
-                  <img src="/images/avatar-hari.jpg" alt="Hari Ram" />
+                  <img src="./images/avatar-hari.jpg" alt="Hari Ram" />
                   <div>
                     <strong>Hari Ram</strong>
                     <span>Fullstack Developer · {pendingCount} pending</span>
@@ -262,7 +384,6 @@ export default function App() {
             )}
           </aside>
 
-          {/* Right Column: Requests Feed */}
           <section className="lf-content">
             <div className="lf-card">
               <div className="lf-feed-head">
@@ -286,7 +407,7 @@ export default function App() {
                   <article className="lf-request-card" key={item.id}>
                     <div className="lf-req-top">
                       <div className="lf-req-user">
-                        <img src={item.employee_avatar || "/images/avatar-hari.jpg"} alt={item.employee_name} />
+                        <img src={item.employee_avatar || "./images/avatar-hari.jpg"} alt={item.employee_name} />
                         <div>
                           <strong>{item.employee_name}</strong>
                           <span>

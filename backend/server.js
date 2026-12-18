@@ -24,7 +24,7 @@ const memoryUsers = [
     department: "Product Engineering",
     email: "hari@leaveflow.dev",
     role: "employee",
-    avatar: "/images/avatar-hari.jpg",
+    avatar: "./images/avatar-hari.jpg",
     leave_balance: 12,
     quotas: { "Casual Leave": 5, "Sick Leave": 4, "Earned Leave": 3 }
   },
@@ -35,7 +35,7 @@ const memoryUsers = [
     department: "Product Engineering",
     email: "manager@leaveflow.dev",
     role: "manager",
-    avatar: "/images/avatar-priya.jpg",
+    avatar: "./images/avatar-priya.jpg",
     leave_balance: 18,
     quotas: { "Casual Leave": 6, "Sick Leave": 6, "Earned Leave": 6 }
   }
@@ -46,7 +46,7 @@ const memoryLeaves = [
     id: 1,
     user_id: 1,
     employee_name: "Hari Ram",
-    employee_avatar: "/images/avatar-hari.jpg",
+    employee_avatar: "./images/avatar-hari.jpg",
     leave_type: "Casual Leave",
     start_date: "2026-12-24",
     end_date: "2026-12-25",
@@ -59,7 +59,7 @@ const memoryLeaves = [
     id: 2,
     user_id: 1,
     employee_name: "Hari Ram",
-    employee_avatar: "/images/avatar-hari.jpg",
+    employee_avatar: "./images/avatar-hari.jpg",
     leave_type: "Earned Leave",
     start_date: "2026-12-08",
     end_date: "2026-12-09",
