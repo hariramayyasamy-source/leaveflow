@@ -16,10 +16,29 @@ const DATABASE_URL = process.env.DATABASE_URL || "";
 
 const pool = DATABASE_URL ? new pg.Pool({ connectionString: DATABASE_URL }) : null;
 
-// In-memory fallback data when PostgreSQL is not running locally
 const memoryUsers = [
-  { id: 1, name: "Hari Ram", email: "hari@leaveflow.dev", role: "employee", leave_balance: 12 },
-  { id: 2, name: "Priya M.", email: "manager@leaveflow.dev", role: "manager", leave_balance: 18 }
+  {
+    id: 1,
+    name: "Hari Ram",
+    title: "Fullstack Developer",
+    department: "Product Engineering",
+    email: "hari@leaveflow.dev",
+    role: "employee",
+    avatar: "/images/avatar-hari.jpg",
+    leave_balance: 12,
+    quotas: { "Casual Leave": 5, "Sick Leave": 4, "Earned Leave": 3 }
+  },
+  {
+    id: 2,
+    name: "Priya M.",
+    title: "Engineering Manager",
+    department: "Product Engineering",
+    email: "manager@leaveflow.dev",
+    role: "manager",
+    avatar: "/images/avatar-priya.jpg",
+    leave_balance: 18,
+    quotas: { "Casual Leave": 6, "Sick Leave": 6, "Earned Leave": 6 }
+  }
 ];
 
 const memoryLeaves = [
@@ -27,11 +46,27 @@ const memoryLeaves = [
     id: 1,
     user_id: 1,
     employee_name: "Hari Ram",
+    employee_avatar: "/images/avatar-hari.jpg",
     leave_type: "Casual Leave",
+    start_date: "2026-12-24",
+    end_date: "2026-12-25",
     days: 2,
-    reason: "Family event",
+    reason: "Family celebration out of town",
     status: "Pending",
     manager_comment: ""
+  },
+  {
+    id: 2,
+    user_id: 1,
+    employee_name: "Hari Ram",
+    employee_avatar: "/images/avatar-hari.jpg",
+    leave_type: "Earned Leave",
+    start_date: "2026-12-08",
+    end_date: "2026-12-09",
+    days: 2,
+    reason: "Personal travel",
+    status: "Approved",
+    manager_comment: "Approved — sprint tasks covered."
   }
 ];
 
@@ -86,12 +121,24 @@ app.get("/api/leaves", requireAuth, async (req, res) => {
     return res.json({ leaves: rows, leave_balance: balRes.rows[0]?.leave_balance ?? 0 });
   }
   const activeUser = memoryUsers.find((u) => u.id === req.user.id);
-  res.json({ leaves: memoryLeaves, leave_balance: activeUser?.leave_balance ?? 0 });
+  const employeeUser = memoryUsers.find((u) => u.role === "employee");
+  res.json({
+    leaves: memoryLeaves,
+    leave_balance: activeUser?.leave_balance ?? 0,
+    quotas: activeUser?.quotas ?? employeeUser?.quotas ?? {},
+    team_summary: {
+      pending: memoryLeaves.filter((l) => l.status === "Pending").length,
+      approved: memoryLeaves.filter((l) => l.status === "Approved").length,
+      total: memoryLeaves.length
+    }
+  });
 });
 
 app.post("/api/leaves", requireAuth, requireRole("employee"), async (req, res) => {
   const leaveType = String(req.body?.leave_type || "Casual Leave").trim();
   const days = Number(req.body?.days || 0);
+  const startDate = String(req.body?.start_date || "2026-12-28").trim();
+  const endDate = String(req.body?.end_date || startDate).trim();
   const reason = String(req.body?.reason || "").trim();
 
   if (!days || days < 1 || !reason) {
@@ -113,14 +160,18 @@ app.post("/api/leaves", requireAuth, requireRole("employee"), async (req, res) =
   }
 
   const emp = memoryUsers.find((u) => u.id === req.user.id);
-  if (!emp || days > emp.leave_balance) {
-    return res.status(400).json({ error: "Insufficient leave balance." });
+  const typeQuota = emp?.quotas?.[leaveType] ?? emp?.leave_balance ?? 0;
+  if (!emp || days > emp.leave_balance || days > typeQuota) {
+    return res.status(400).json({ error: `Insufficient ${leaveType} balance (${typeQuota}d left).` });
   }
   const created = {
     id: Date.now(),
     user_id: req.user.id,
     employee_name: emp.name,
+    employee_avatar: emp.avatar,
     leave_type: leaveType,
+    start_date: startDate,
+    end_date: endDate,
     days,
     reason,
     status: "Pending",
@@ -186,7 +237,12 @@ app.patch("/api/leaves/:id/decision", requireAuth, requireRole("manager"), async
   item.manager_comment = comment;
   if (decision === "Approved") {
     const emp = memoryUsers.find((u) => u.id === item.user_id);
-    if (emp) emp.leave_balance = Math.max(0, emp.leave_balance - item.days);
+    if (emp) {
+      emp.leave_balance = Math.max(0, emp.leave_balance - item.days);
+      if (emp.quotas && emp.quotas[item.leave_type] !== undefined) {
+        emp.quotas[item.leave_type] = Math.max(0, emp.quotas[item.leave_type] - item.days);
+      }
+    }
   }
   res.json(item);
 });

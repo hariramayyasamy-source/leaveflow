@@ -1,16 +1,33 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
+
+const COMMENT_PRESETS = [
+  "Approved — enjoy your time off",
+  "Approved — handoff noted",
+  "Reschedule due to release window"
+];
 
 export default function App() {
   const [role, setRole] = useState("employee");
   const [token, setToken] = useState("");
   const [user, setUser] = useState(null);
   const [balance, setBalance] = useState(12);
+  const [quotas, setQuotas] = useState({ "Casual Leave": 5, "Sick Leave": 4, "Earned Leave": 3 });
   const [leaves, setLeaves] = useState([]);
+  const [statusTab, setStatusTab] = useState("All");
   const [leaveType, setLeaveType] = useState("Casual Leave");
-  const [days, setDays] = useState(1);
+  const [startDate, setStartDate] = useState("2026-12-28");
+  const [endDate, setEndDate] = useState("2026-12-29");
   const [reason, setReason] = useState("");
   const [commentById, setCommentById] = useState({});
   const [error, setError] = useState("");
+
+  const computedDays = useMemo(() => {
+    if (!startDate || !endDate) return 1;
+    const s = new Date(startDate);
+    const e = new Date(endDate);
+    const diff = Math.round((e - s) / 86400000) + 1;
+    return diff > 0 ? diff : 1;
+  }, [startDate, endDate]);
 
   async function loginAs(selectedRole) {
     try {
@@ -39,6 +56,7 @@ export default function App() {
       const data = await res.json();
       setLeaves(data.leaves || []);
       setBalance(data.leave_balance ?? 0);
+      if (data.quotas) setQuotas(data.quotas);
     }
   }
 
@@ -55,7 +73,13 @@ export default function App() {
         "Content-Type": "application/json",
         Authorization: `Bearer ${token}`
       },
-      body: JSON.stringify({ leave_type: leaveType, days: Number(days), reason })
+      body: JSON.stringify({
+        leave_type: leaveType,
+        start_date: startDate,
+        end_date: endDate,
+        days: computedDays,
+        reason
+      })
     });
     const data = await res.json();
     if (!res.ok) {
@@ -63,7 +87,6 @@ export default function App() {
       return;
     }
     setReason("");
-    setDays(1);
     await fetchLeaves();
   }
 
@@ -87,100 +110,245 @@ export default function App() {
     await fetchLeaves();
   }
 
+  const visibleLeaves = useMemo(
+    () => (statusTab === "All" ? leaves : leaves.filter((l) => l.status === statusTab)),
+    [leaves, statusTab]
+  );
+
+  const pendingCount = leaves.filter((l) => l.status === "Pending").length;
+  const approvedCount = leaves.filter((l) => l.status === "Approved").length;
+
   return (
-    <div className="container">
-      <header className="topbar">
-        <div>
-          <span className="eyebrow">React · Node.js · Express · PostgreSQL</span>
-          <h1>LeaveFlow</h1>
+    <div className="lf-shell">
+      <header className="lf-nav">
+        <div className="lf-brand">
+          <div className="lf-logo">LF</div>
+          <div>
+            <strong>LeaveFlow</strong>
+            <span>People &amp; Time-Off Portal</span>
+          </div>
         </div>
-        <div className="role-switch">
+
+        <div className="lf-role-pills">
           <button
             type="button"
             className={role === "employee" ? "active" : ""}
             onClick={() => loginAs("employee")}
           >
-            Employee View
+            Employee Portal
           </button>
           <button
             type="button"
             className={role === "manager" ? "active" : ""}
             onClick={() => loginAs("manager")}
           >
-            Manager View
+            Manager Console
           </button>
         </div>
       </header>
 
-      <div className="stats">
-        <div className="stat"><small>Signed In As</small><strong>{user ? `${user.name} (${user.role})` : "Loading..."}</strong></div>
-        <div className="stat"><small>Available Leave Balance</small><strong>{balance} Days</strong></div>
-      </div>
+      <main className="lf-main">
+        {/* Hero Workspace Banner */}
+        <section className="lf-hero">
+          <img className="lf-hero-bg" src="/images/hr-banner.jpg" alt="Team workspace illustration" />
+          <div className="lf-hero-overlay">
+            <div className="lf-user-chip">
+              <img
+                src={user?.avatar || (role === "manager" ? "/images/avatar-priya.jpg" : "/images/avatar-hari.jpg")}
+                alt={user?.name || "User avatar"}
+              />
+              <div>
+                <span className="lf-eyebrow">{role === "manager" ? "Manager Approval Workspace" : "Employee Self-Service"}</span>
+                <h1>{user ? `Welcome back, ${user.name}` : "Loading workspace..."}</h1>
+                <p>{user?.title || "Product Engineering"} · {user?.department || "Engineering"}</p>
+              </div>
+            </div>
 
-      {error && <div className="alert">{error}</div>}
+            <div className="lf-hero-kpis">
+              <div className="kpi-pill">
+                <small>Balance</small>
+                <strong>{balance} Days</strong>
+              </div>
+              <div className="kpi-pill">
+                <small>Pending</small>
+                <strong>{pendingCount}</strong>
+              </div>
+              <div className="kpi-pill">
+                <small>Approved</small>
+                <strong>{approvedCount}</strong>
+              </div>
+            </div>
+          </div>
+        </section>
 
-      {role === "employee" && (
-        <form className="panel form-grid" onSubmit={handleSubmitLeave}>
-          <select value={leaveType} onChange={(e) => setLeaveType(e.target.value)}>
-            <option value="Casual Leave">Casual Leave</option>
-            <option value="Sick Leave">Sick Leave</option>
-            <option value="Earned Leave">Earned Leave</option>
-          </select>
-          <input type="number" min="1" max="10" value={days} onChange={(e) => setDays(e.target.value)} />
-          <input
-            placeholder="Reason for leave..."
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            required
-          />
-          <button type="submit" className="btn-primary">Submit Request</button>
-        </form>
-      )}
+        {error && <div className="lf-alert">{error}</div>}
 
-      <div className="panel">
-        <table>
-          <thead>
-            <tr>
-              <th>Employee</th>
-              <th>Type</th>
-              <th>Days</th>
-              <th>Reason &amp; Comment</th>
-              <th>Status</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {leaves.map((item) => (
-              <tr key={item.id}>
-                <td>{item.employee_name}</td>
-                <td>{item.leave_type}</td>
-                <td>{item.days}d</td>
-                <td>
-                  <div>{item.reason}</div>
-                  {item.manager_comment && <small className="comment">Manager: {item.manager_comment}</small>}
-                </td>
-                <td><span className={`badge ${item.status.toLowerCase()}`}>{item.status}</span></td>
-                <td>
-                  {role === "employee" && item.status === "Pending" && (
-                    <button type="button" onClick={() => handleCancel(item.id)}>Cancel</button>
-                  )}
-                  {role === "manager" && item.status === "Pending" && (
-                    <div className="mgr-actions">
-                      <input
-                        placeholder="Comment..."
-                        value={commentById[item.id] || ""}
-                        onChange={(e) => setCommentById((p) => ({ ...p, [item.id]: e.target.value }))}
-                      />
-                      <button type="button" className="btn-primary" onClick={() => handleDecision(item.id, "Approved")}>Approve</button>
-                      <button type="button" className="danger" onClick={() => handleDecision(item.id, "Rejected")}>Reject</button>
+        <div className="lf-layout">
+          {/* Left Column: Quotas + Apply Form / Manager Summary */}
+          <aside className="lf-sidebar">
+            <div className="lf-card">
+              <h3>Leave Balance Breakdown</h3>
+              <div className="quota-list">
+                {Object.entries(quotas).map(([type, left]) => {
+                  const max = type === "Casual Leave" ? 6 : 6;
+                  const pct = Math.min(100, Math.round((left / max) * 100));
+                  return (
+                    <div className="quota-item" key={type}>
+                      <div className="quota-row">
+                        <span>{type}</span>
+                        <strong>{left}d left</strong>
+                      </div>
+                      <div className="quota-bar">
+                        <div className="quota-fill" style={{ width: `${pct}%` }} />
+                      </div>
                     </div>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {role === "employee" ? (
+              <form className="lf-card lf-form" onSubmit={handleSubmitLeave}>
+                <h3>Request Time Off</h3>
+                <label>
+                  <span>Leave Category</span>
+                  <select value={leaveType} onChange={(e) => setLeaveType(e.target.value)}>
+                    <option value="Casual Leave">Casual Leave</option>
+                    <option value="Sick Leave">Sick Leave</option>
+                    <option value="Earned Leave">Earned Leave</option>
+                  </select>
+                </label>
+
+                <div className="date-grid">
+                  <label>
+                    <span>From</span>
+                    <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} required />
+                  </label>
+                  <label>
+                    <span>To</span>
+                    <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} required />
+                  </label>
+                </div>
+
+                <div className="days-pill">Calculated Duration: <strong>{computedDays} {computedDays === 1 ? "day" : "days"}</strong></div>
+
+                <label>
+                  <span>Reason</span>
+                  <textarea
+                    rows="3"
+                    placeholder="Briefly describe your leave reason..."
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                    required
+                  />
+                </label>
+
+                <button type="submit" className="lf-btn-primary">Submit Leave Request</button>
+              </form>
+            ) : (
+              <div className="lf-card">
+                <h3>Manager Review Guide</h3>
+                <p className="lf-muted">
+                  Approving a request automatically deducts days from the employee’s category quota in PostgreSQL.
+                </p>
+                <div className="lf-team-strip">
+                  <img src="/images/avatar-hari.jpg" alt="Hari Ram" />
+                  <div>
+                    <strong>Hari Ram</strong>
+                    <span>Fullstack Developer · {pendingCount} pending</span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </aside>
+
+          {/* Right Column: Requests Feed */}
+          <section className="lf-content">
+            <div className="lf-card">
+              <div className="lf-feed-head">
+                <h3>Time-Off Requests</h3>
+                <div className="lf-tabs">
+                  {["All", "Pending", "Approved", "Rejected", "Cancelled"].map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      className={statusTab === st ? "active" : ""}
+                      onClick={() => setStatusTab(st)}
+                    >
+                      {st}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="lf-feed">
+                {visibleLeaves.map((item) => (
+                  <article className="lf-request-card" key={item.id}>
+                    <div className="lf-req-top">
+                      <div className="lf-req-user">
+                        <img src={item.employee_avatar || "/images/avatar-hari.jpg"} alt={item.employee_name} />
+                        <div>
+                          <strong>{item.employee_name}</strong>
+                          <span>
+                            {item.leave_type} · {item.days} {item.days === 1 ? "day" : "days"}
+                            {item.start_date ? ` (${item.start_date} → ${item.end_date || item.start_date})` : ""}
+                          </span>
+                        </div>
+                      </div>
+                      <span className={`lf-status ${item.status.toLowerCase()}`}>{item.status}</span>
+                    </div>
+
+                    <p className="lf-reason">{item.reason}</p>
+                    {item.manager_comment && (
+                      <div className="lf-comment">
+                        <strong>Manager note:</strong> {item.manager_comment}
+                      </div>
+                    )}
+
+                    {role === "employee" && item.status === "Pending" && (
+                      <div className="lf-req-actions">
+                        <button type="button" className="lf-btn-ghost" onClick={() => handleCancel(item.id)}>
+                          Cancel Request
+                        </button>
+                      </div>
+                    )}
+
+                    {role === "manager" && item.status === "Pending" && (
+                      <div className="lf-mgr-box">
+                        <div className="preset-row">
+                          {COMMENT_PRESETS.map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              className="preset-btn"
+                              onClick={() => setCommentById((p) => ({ ...p, [item.id]: preset }))}
+                            >
+                              {preset}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="lf-mgr-controls">
+                          <input
+                            placeholder="Write approval/rejection comment..."
+                            value={commentById[item.id] || ""}
+                            onChange={(e) => setCommentById((p) => ({ ...p, [item.id]: e.target.value }))}
+                          />
+                          <button type="button" className="lf-btn-approve" onClick={() => handleDecision(item.id, "Approved")}>
+                            Approve
+                          </button>
+                          <button type="button" className="lf-btn-reject" onClick={() => handleDecision(item.id, "Rejected")}>
+                            Reject
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </article>
+                ))}
+              </div>
+            </div>
+          </section>
+        </div>
+      </main>
     </div>
   );
 }
